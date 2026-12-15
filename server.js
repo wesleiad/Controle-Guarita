@@ -10,8 +10,23 @@ const { DatabaseSync } = require('node:sqlite');
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Versão portátil: só UM servidor por vez usa os dados (pasta compartilhada). data/servidor.json é o "aviso de quem está servindo";
+// se outro PC está com o servidor vivo (batimento recente), este não sobe (quem abriu só usa o que já está no ar).
+const ARQ_SERVIDOR = path.join(DATA_DIR, 'servidor.json');
+const lerServidor = () => { try { return JSON.parse(fs.readFileSync(ARQ_SERVIDOR, 'utf8')); } catch { return null; } };
+{
+  const s = lerServidor();
+  if (s && !process.env.GUARITA_REINICIO && s.pid !== process.pid && Date.now() - s.beat < 25000) {
+    let vivo = true;
+    if (s.host === os.hostname()) { try { process.kill(s.pid, 0); } catch { vivo = false; } }
+    if (vivo) { console.log(`Já existe um servidor da guarita em ${s.host} (${s.ip}:${s.port}). Nada a fazer.`); process.exit(0); }
+  }
+}
+
 const db = new DatabaseSync(path.join(DATA_DIR, 'guarita.db'));
-db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+// pasta de rede (ou unidade mapeada): o modo WAL não funciona bem por SMB; com um servidor só, o modo comum (DELETE) é seguro
+db.exec('PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS usuarios (id INTEGER PRIMARY KEY, usuario TEXT UNIQUE NOT NULL, nome TEXT, senha TEXT NOT NULL, perfil TEXT NOT NULL CHECK (perfil IN ('guarita','rh')));
@@ -357,22 +372,41 @@ app.use((err, _req, res, _next) => {
   res.status(err.code).json({ erro: err.message, ...(err.extra || {}) });
 });
 
-function ips() {
-  return Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
+function ips() {   // endereços da rede da empresa primeiro (192.168.x / 10.x); sem os de WSL/Hyper-V (172.x) nem 169.254
+  const l = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address).filter(a => !/^(169\.254|172\.)/.test(a));
+  return l.sort((a, b) => (/^192\.168\./.test(b) - /^192\.168\./.test(a)));
 }
-app.listen(PORT, '0.0.0.0', () => {
-  console.log('\n==============================================');
-  console.log('  CONTROLE DE GUARITA em execucao');
-  console.log('==============================================');
-  console.log('  Endereco para digitar no navegador (RH/Guarita):\n');
-  const l = ips(); (l.length ? l : ['localhost']).forEach(ip => console.log(`      http://${ip}:${PORT}`));
-  console.log('\n  Usuarios iniciais:  guarita / 1234   |   rh / admin123');
-  console.log('  (troque as senhas na aba Cadastros > Usuarios)');
-  console.log('  Para encerrar: feche esta janela ou Ctrl+C');
-  console.log('==============================================\n');
+const VERSAO_ARQ = path.join(__dirname, 'versao.txt');
+const versaoAtual = () => { try { return fs.readFileSync(VERSAO_ARQ, 'utf8').trim(); } catch { return ''; } };
+app.get('/versao', (_req, res) => res.type('text/plain').send(versaoAtual() || '0'));   // as telas abertas recarregam sozinhas quando muda
 
-  // Atualização automática pelo GitHub (confere ao iniciar e a cada hora; se atualizar, reinicia sozinho pelo .bat)
-  const atualizador = require('./atualizar');
-  const conferir = async () => { try { if (await atualizador.verificar()) { console.log('[atualizador] reiniciando para aplicar a nova versão...'); setTimeout(() => process.exit(0), 1000); } } catch (e) { console.log('[atualizador]', e.message); } };
-  setTimeout(conferir, 15000); setInterval(conferir, 3600e3);
-});
+function iniciar(tentativa = 0) {
+  const srv = app.listen(PORT, '0.0.0.0', () => {
+    const l = ips();
+    console.log(`CONTROLE DE GUARITA em execucao: ${(l.length ? l : ['localhost']).map(ip => `http://${ip}:${PORT}`).join('  ')}`);
+    // batimento: avisa aos outros PCs que este está servindo; some ao encerrar
+    const bater = () => { try { fs.writeFileSync(ARQ_SERVIDOR, JSON.stringify({ host: os.hostname(), ip: l[0] || '127.0.0.1', ips: l, port: Number(PORT), pid: process.pid, beat: Date.now(), versao: versaoAtual() })); } catch { } };
+    bater(); setInterval(bater, 8000);
+    const sair = () => { const s = lerServidor(); if (s && s.pid === process.pid) { try { fs.unlinkSync(ARQ_SERVIDOR); } catch { } } process.exit(0); };
+    process.on('SIGINT', sair); process.on('SIGTERM', sair); process.on('SIGBREAK', sair);
+
+    // Atualização automática pelo GitHub (confere ao iniciar e a cada 10 min). Se atualizou, abre uma cópia nova de si mesmo
+    // e encerra: não precisa de .bat nem de janela.
+    const atualizador = require('./atualizar');
+    const conferir = async () => {
+      try {
+        if (!(await atualizador.verificar())) return;
+        console.log('[atualizador] reiniciando para aplicar a nova versão...');
+        const { spawn } = require('child_process');
+        spawn(process.execPath, [__filename], { cwd: os.tmpdir(), detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, GUARITA_REINICIO: '1' } }).unref();
+        setTimeout(() => process.exit(0), 800);
+      } catch (e) { console.log('[atualizador]', e.message); }
+    };
+    setTimeout(conferir, 15000); setInterval(conferir, 600e3);
+  });
+  srv.on('error', e => {   // porta ainda ocupada pela cópia antiga que está saindo: espera e tenta de novo
+    if (e.code === 'EADDRINUSE' && tentativa < 20) return void setTimeout(() => iniciar(tentativa + 1), 1000);
+    console.error('Não foi possível abrir a porta', PORT, e.message); process.exit(1);
+  });
+}
+iniciar();

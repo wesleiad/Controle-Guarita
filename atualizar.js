@@ -5,7 +5,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), { spawnSync } = require('child_process');
 const REPO = 'wesleiad/Controle-Guarita', RAMO = 'main';
 const RAIZ = __dirname, VERSAO = path.join(RAIZ, 'versao.txt');
-const PULAR = new Set(['data', 'node_modules', 'funcionarios.csv', 'versao.txt', '.git']);
+const PULAR = new Set(['data', 'node_modules', 'runtime', 'funcionarios.csv', 'versao.txt', '.git']);
 
 async function get(url, opts = {}) {
   const r = await fetch(url, { ...opts, headers: { 'User-Agent': 'controle-guarita-updater', ...(opts.headers || {}) }, signal: AbortSignal.timeout(60000) });
@@ -17,7 +17,7 @@ function copia(de, para, nivel = 0) {
   for (const n of fs.readdirSync(de)) {
     if (nivel === 0 && PULAR.has(n)) continue;
     const a = path.join(de, n), b = path.join(para, n);
-    if (fs.statSync(a).isDirectory()) copia(a, b, nivel + 1); else fs.copyFileSync(a, b);
+    if (fs.statSync(a).isDirectory()) copia(a, b, nivel + 1); else { try { fs.copyFileSync(a, b); } catch (e) { console.log('[atualizador] não substituí', n, '(em uso):', e.code); } }   // ex.: o .exe aberto por alguém
   }
 }
 async function verificar() {
@@ -39,7 +39,8 @@ async function verificar() {
     copia(pasta, RAIZ);
     if (fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8') !== pkgAntes) {
       console.log('[atualizador] instalando dependências...');
-      spawnSync('npm', ['install', '--omit=dev', '--silent'], { cwd: RAIZ, shell: true, windowsHide: true, stdio: 'inherit' });
+      const r = spawnSync('npm', ['install', '--omit=dev', '--silent'], { cwd: RAIZ, shell: true, windowsHide: true, stdio: 'inherit' });
+      if (r.status !== 0) console.log('[atualizador] npm não disponível neste PC: dependências novas precisam ser instaladas por quem tem o Node (npm install --omit=dev).');
     }
     fs.writeFileSync(VERSAO, remoto);
     console.log('[atualizador] atualizado com sucesso.');

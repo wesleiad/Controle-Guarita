@@ -21,4 +21,7 @@
 </div>
 <div id="modal" class="modal hide"><div class="modal-box" id="mbox"></div></div>
 <div id="toast"></div>
-<script src="app.js"></script></body></html>
+<script src="app.js"></script>
+<script>/* recarrega sozinho quando o servidor é atualizado */
+(()=>{let v=null;const c=async()=>{try{const t=(await (await fetch('/versao',{cache:'no-store'})).text()).trim();if(v!==null&&t!==v)location.reload();v=t}catch{}};c();setInterval(c,60000)})();
+</script></body></html>

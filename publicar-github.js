@@ -7,7 +7,7 @@ const REMOTO = 'https://github.com/wesleiad/Controle-Guarita.git';
 const raiz = path.resolve(__dirname, '..'), pasta = path.basename(__dirname);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 const lista = git(raiz, 'ls-files', '-co', '--exclude-standard', '--', pasta).split('\n').filter(Boolean);
-const proibido = /(^|\/)(data|node_modules)\/|funcionarios\.csv$|dados-iniciais\.json$|versao\.txt$/;
+const proibido = /(^|\/)(data|node_modules|runtime)\/|funcionarios\.csv$|dados-iniciais\.json$|versao\.txt$/;
 const arquivos = lista.filter(f => !proibido.test(f) && fs.existsSync(path.join(raiz, f)));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guarita-pub-'));
 try {

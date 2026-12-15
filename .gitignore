@@ -4,3 +4,4 @@ funcionarios.csv
 *.log
 versao.txt
 dados-iniciais.json
+runtime/
