@@ -43,6 +43,8 @@ $('#fl').onsubmit = async e => {
   e.preventDefault(); $('#lerr').textContent = '';
   try { U = await api('POST', '/api/login', { usuario: $('#lu').value, senha: $('#lp').value }); iniciar(); } catch (er) { $('#lerr').textContent = er.message; }
 };
+// fecha só esta tela (o servidor continua ligado para os outros PCs); se o navegador não deixar, avisa o atalho
+$('#fechar').onclick = () => { window.close(); setTimeout(() => { $('#lerr').textContent = 'Não consegui fechar sozinho: aperte Alt+F4.'; }, 500); };
 $('#sair').onclick = async () => { await api('POST', '/api/logout').catch(() => { }); U = null; mostrarLogin(); };
 
 async function iniciar() {
