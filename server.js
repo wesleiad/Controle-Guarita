@@ -285,11 +285,39 @@ app.delete('/api/terceiros/:id', soRH, wrap(req => {
 }));
 
 // ---------- funcionários: hora extra / saída antecipada ----------
-const MOTIVOS = ['Hora Extra', 'Saída Antecipada', 'Serviço Externo'];
+// motivos que o admin (RH) pode cadastrar; os 3 primeiros já vêm de fábrica
+db.exec('CREATE TABLE IF NOT EXISTS motivos (id INTEGER PRIMARY KEY, nome TEXT UNIQUE NOT NULL, ordem INTEGER DEFAULT 0, ativo INTEGER DEFAULT 1)');
+if (!db.prepare('SELECT COUNT(*) c FROM motivos').get().c) {
+  const ins = db.prepare('INSERT INTO motivos(nome,ordem) VALUES(?,?)'); ['Hora Extra', 'Saída Antecipada', 'Serviço Externo'].forEach((n, i) => ins.run(n, i + 1));
+}
+const motivosAtivos = () => db.prepare('SELECT nome FROM motivos WHERE ativo=1 ORDER BY ordem,id').all().map(r => r.nome);
+app.get('/api/motivos', wrap(req => db.prepare(`SELECT id,nome,ativo FROM motivos ${req.user.perfil === 'rh' && req.query.todos ? '' : 'WHERE ativo=1'} ORDER BY ordem,id`).all()));
+app.post('/api/motivos', soRH, wrap(req => {
+  const nome = txt(req.body.nome, 40); if (nome.length < 2) throw new Erro('Escreva o motivo (mínimo 2 letras).');
+  if (db.prepare('SELECT 1 FROM motivos WHERE nome=? COLLATE NOCASE').get(nome)) throw new Erro('Esse motivo já existe.');
+  const ordem = db.prepare('SELECT COALESCE(MAX(ordem),0)+1 n FROM motivos').get().n;
+  db.prepare('INSERT INTO motivos(nome,ordem) VALUES(?,?)').run(nome, ordem);
+  audit(req.user, 'NOVO MOTIVO', nome); return { ok: true };
+}));
+app.put('/api/motivos/:id', soRH, wrap(req => {
+  const m = db.prepare('SELECT * FROM motivos WHERE id=?').get(req.params.id); if (!m) throw new Erro('Não encontrado', 404);
+  const ativo = req.body.ativo ? 1 : 0;
+  if (!ativo && m.ativo && db.prepare('SELECT COUNT(*) c FROM motivos WHERE ativo=1').get().c < 2) throw new Erro('Precisa existir pelo menos um motivo ativo.');
+  db.prepare('UPDATE motivos SET ativo=? WHERE id=?').run(ativo, m.id);
+  audit(req.user, ativo ? 'ATIVAR MOTIVO' : 'DESATIVAR MOTIVO', m.nome); return { ok: true };
+}));
+app.delete('/api/motivos/:id', soRH, wrap(req => {
+  const m = db.prepare('SELECT * FROM motivos WHERE id=?').get(req.params.id); if (!m) throw new Erro('Não encontrado', 404);
+  if (db.prepare('SELECT COUNT(*) c FROM func_mov WHERE motivo=?').get(m.nome).c) {   // tem histórico: só desativa
+    db.prepare('UPDATE motivos SET ativo=0 WHERE id=?').run(m.id); audit(req.user, 'DESATIVAR MOTIVO', m.nome); return { desativado: true };
+  }
+  if (m.ativo && db.prepare('SELECT COUNT(*) c FROM motivos WHERE ativo=1').get().c < 2) throw new Erro('Precisa existir pelo menos um motivo ativo.');
+  db.prepare('DELETE FROM motivos WHERE id=?').run(m.id); audit(req.user, 'EXCLUIR MOTIVO', m.nome); return { ok: true };
+}));
 app.get('/api/func-mov', wrap(req => db.prepare('SELECT * FROM func_mov WHERE data=? ORDER BY id DESC').all(dataReq(req))));
 app.post('/api/func-mov', wrap(req => {
   const nome = upper(req.body.nome); if (!nome) throw new Erro('Informe o funcionário.');
-  if (!MOTIVOS.includes(req.body.motivo)) throw new Erro('Escolha o motivo.');
+  if (!motivosAtivos().includes(req.body.motivo)) throw new Erro('Escolha o motivo.');
   const f = db.prepare('SELECT id,setor FROM funcionarios WHERE nome=?').get(nome);
   const hora = horaOk(req.body.hora) ? req.body.hora : agoraHora();
   const r = db.prepare('INSERT INTO func_mov(funcionario_id,nome,setor,motivo,obs,data,hora) VALUES(?,?,?,?,?,?,?)').run(f?.id ?? null, nome, upper(req.body.setor) || f?.setor || '', req.body.motivo, txt(req.body.obs, 500), hoje(), hora);
@@ -298,7 +326,7 @@ app.post('/api/func-mov', wrap(req => {
 app.put('/api/func-mov/:id', wrap(req => {
   const m = db.prepare('SELECT * FROM func_mov WHERE id=?').get(req.params.id); if (!m) throw new Erro('Não encontrado', 404);
   if (!podeEditar(req.user, [m.data], false)) throw new Erro('A guarita só edita registros do dia. Fale com o RH.', 403);
-  if (!MOTIVOS.includes(req.body.motivo)) throw new Erro('Escolha o motivo.');
+  if (req.body.motivo !== m.motivo && !motivosAtivos().includes(req.body.motivo)) throw new Erro('Escolha o motivo.');
   db.prepare('UPDATE func_mov SET nome=?,setor=?,motivo=?,obs=?,hora=? WHERE id=?').run(upper(req.body.nome) || m.nome, upper(req.body.setor), req.body.motivo, txt(req.body.obs, 500), horaOk(req.body.hora) ? req.body.hora : m.hora, m.id);
   audit(req.user, 'EDITAR FUNC. MOV', `#${m.id} ${m.nome}`); return { ok: true };
 }));

@@ -4,7 +4,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let U = null, tab = 'frota', sub = 'func', agora = { data: '', hora: '' };
 let veiculos = [], portoes = [];
 let DESTINOS = [];
-const MOTIVOS = ['Hora Extra', 'Saída Antecipada', 'Serviço Externo'];
+let MOTIVOS = [];   // vem do servidor (o admin cadastra em Cadastros > Motivos de saída)
 const br = d => d ? d.split('-').reverse().join('/') : '';
 
 async function api(m, url, body) {
@@ -218,9 +218,10 @@ async function telaTerc() {
 
 // ================= FUNCIONÁRIOS (movimento) =================
 async function telaFunc() {
-  const [lista, funcs] = await Promise.all([api('GET', '/api/func-mov' + qs()), api('GET', '/api/funcionarios')]);
+  const [lista, funcs, mots] = await Promise.all([api('GET', '/api/func-mov' + qs()), api('GET', '/api/funcionarios'), api('GET', '/api/motivos')]);
+  MOTIVOS = mots.map(x => x.nome);
   $('#conteudo').innerHTML = `
-  <div class="box"><h2>➡ Registrar Hora Extra / Saída Antecipada / Serviço Externo</h2><div class="grid">
+  <div class="box"><h2>➡ Registrar saída / hora extra de funcionário</h2><div class="grid">
     <label>Funcionário (digite parte do nome)<input id="fn" autocomplete="off"></label><label>Setor<input id="fsr"></label>${horaInput('fh')}</div>
     <label>Motivo</label><div class="quick" id="fmq">${MOTIVOS.map(m => `<button type="button">${m}</button>`).join('')}</div>
     <label>Observação<input id="fo"></label><button class="btn verde grande" id="fsalvar">REGISTRAR</button></div>
@@ -240,7 +241,7 @@ async function telaFunc() {
     if (b.dataset.ed) {
       const m = lista.find(x => x.id == b.dataset.ed);
       modal(`<h2>Editar registro</h2><div class="grid"><label>Funcionário<input id="en" value="${esc(m.nome)}"></label><label>Setor<input id="es" value="${esc(m.setor)}"></label>
-      <label>Motivo<select id="em">${opts(MOTIVOS, m.motivo)}</select></label><label>Hora<input id="eh" data-hora data-auto="0" value="${esc(m.hora)}" maxlength="5"></label></div>
+      <label>Motivo<select id="em">${opts(MOTIVOS.includes(m.motivo) ? MOTIVOS : [m.motivo, ...MOTIVOS], m.motivo)}</select></label><label>Hora<input id="eh" data-hora data-auto="0" value="${esc(m.hora)}" maxlength="5"></label></div>
       <label>Observação<input id="eo" value="${esc(m.obs)}"></label><div class="acts"><button class="btn cinza" id="mc">Cancelar</button><button class="btn amarelo" id="mo">SALVAR</button></div>`);
       ligarHoras($('#mbox')); $('#mc').onclick = fechar;
       $('#mo').onclick = tentar(async () => { await api('PUT', '/api/func-mov/' + m.id, { nome: $('#en').value, setor: $('#es').value, motivo: $('#em').value, hora: $('#eh').value, obs: $('#eo').value }); fechar(); toast('Atualizado'); render(); });
@@ -251,10 +252,10 @@ async function telaFunc() {
 
 // ================= CADASTROS (RH) =================
 async function telaCad() {
-  const S = [['func', 'Funcionários'], ['vei', 'Veículos'], ['usr', 'Usuários / Senhas'], ['por', 'Portões P1–P10'], ['rel', 'Relatórios (Excel/CSV)'], ['aud', 'Auditoria']];
+  const S = [['func', 'Funcionários'], ['mot', 'Motivos de saída'], ['vei', 'Veículos'], ['usr', 'Usuários / Senhas'], ['por', 'Portões P1–P10'], ['rel', 'Relatórios (Excel/CSV)'], ['aud', 'Auditoria']];
   $('#conteudo').innerHTML = `<div class="sub">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === sub ? 'on' : ''}">${s[1]}</button>`).join('')}</div><div id="sc"></div>`;
   $('.sub').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (s) { sub = s; telaCad(); } };
-  await ({ func: cadFunc, vei: cadVei, usr: cadUsr, por: cadPor, rel: cadRel, aud: cadAud }[sub])();
+  await ({ func: cadFunc, mot: cadMot, vei: cadVei, usr: cadUsr, por: cadPor, rel: cadRel, aud: cadAud }[sub])();
   ligarHoras($('#sc'));
 }
 let fq = '';
@@ -275,6 +276,20 @@ async function cadFunc() {
       <div class="acts"><button class="btn cinza" id="mc">Cancelar</button><button class="btn amarelo" id="mo">SALVAR</button></div>`);
       $('#mc').onclick = fechar; $('#mo').onclick = tentar(async () => { await api('PUT', '/api/funcionarios/' + x.id, { nome: $('#en').value, setor: $('#es').value, ativo: $('#ea').checked }); fechar(); cadFunc(); }); }
     if (b.dataset.d && await confirmar('Excluir este funcionário?', 'EXCLUIR')) { await api('DELETE', '/api/funcionarios/' + b.dataset.d); cadFunc(); }
+  });
+}
+async function cadMot() {
+  const m = await api('GET', '/api/motivos?todos=1');
+  $('#sc').innerHTML = `<div class="box"><h2>Motivos de saída de funcionários</h2><p>Estes são os botões que aparecem na tela <b>Funcionários</b>. Motivo já usado não é apagado, só desativado (os registros antigos continuam iguais).</p>
+    <div class="row"><label>Novo motivo<input id="mn" maxlength="40" placeholder="Ex.: Consulta médica"></label><button class="btn verde" id="madd">Adicionar</button></div>
+    <div class="tw"><table><tr><th>Motivo</th><th>Situação</th><th></th></tr>${m.map(x => `<tr><td>${esc(x.nome)}</td><td>${x.ativo ? 'Ativo' : '<i>Desativado</i>'}</td>
+    <td style="white-space:nowrap"><button class="btn amarelo peq" data-a="${x.id}">${x.ativo ? 'Desativar' : 'Ativar'}</button> <button class="btn vermelho peq" data-d="${x.id}">Excluir</button></td></tr>`).join('')}</table></div></div>`;
+  $('#madd').onclick = tentar(async () => { await api('POST', '/api/motivos', { nome: $('#mn').value }); toast('Motivo adicionado'); cadMot(); });
+  $('#mn').onkeydown = e => { if (e.key === 'Enter') $('#madd').click(); };
+  $('#sc').onclick = tentar(async e => {
+    const b = e.target.closest('button'); if (!b || b.id === 'madd') return;
+    if (b.dataset.a) { const x = m.find(y => y.id == b.dataset.a); await api('PUT', '/api/motivos/' + x.id, { ativo: !x.ativo }); cadMot(); }
+    if (b.dataset.d && await confirmar('Excluir este motivo? (se já foi usado, será apenas desativado)', 'EXCLUIR')) { const r = await api('DELETE', '/api/motivos/' + b.dataset.d); if (r.desativado) toast('Já foi usado: motivo desativado'); cadMot(); }
   });
 }
 async function cadVei() {
