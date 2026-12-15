@@ -37,6 +37,19 @@ function ligarHoras(root = document) { root.querySelectorAll('[data-hora]').forE
 function atualizaHoras() { document.querySelectorAll('[data-hora]').forEach(el => { if (!el.dataset.manual && el.dataset.auto !== '0') el.value = agora.hora; }); }
 async function tick() { try { agora = await api('GET', '/api/agora'); $('#relogio').textContent = agora.hora; atualizaHoras(); } catch { } }
 
+// Enter passa para o próximo campo (não registra nada). No último campo não faz nada; só o botão registra.
+// No login, Enter no campo Senha continua entrando.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const el = e.target; if (!el.matches || !el.matches('input, select')) return;
+  if (el.type === 'checkbox' || el.type === 'file' || el.type === 'button' || el.id === 'mn') return;   // #mn (motivo novo) tem o próprio Enter
+  const raiz = el.closest('#mbox, .box, .card-login'); if (!raiz) return;
+  const campos = [...raiz.querySelectorAll('input, select')].filter(x => !['checkbox', 'file', 'hidden', 'button'].includes(x.type) && !x.disabled && x.offsetParent !== null);
+  const i = campos.indexOf(el); if (i < 0) return;
+  if (i < campos.length - 1) { e.preventDefault(); campos[i + 1].focus(); if (campos[i + 1].select) campos[i + 1].select(); }
+  else if (!el.closest('.card-login')) e.preventDefault();
+});
+
 // ---- login ----
 function mostrarLogin() { $('#app').classList.add('hide'); $('#login').classList.remove('hide'); $('#lp').value = ''; }
 $('#fl').onsubmit = async e => {
@@ -95,8 +108,8 @@ async function telaFrota() {
     </div>
     <label>Destino</label><div class="quick" id="fdq">${DESTINOS.map(d => `<button type="button">${d}</button>`).join('')}</div>
     <input id="fd" placeholder="ou digite outro destino">
-    <div class="grid"><label>Status<select id="fs"><option>Normal</option><option>Lavação</option><option>Oficina</option></select></label>
-    <label>Observação<input id="fo"></label></div>
+    <label>Status</label><div class="quick" id="fsq">${['Normal', 'Lavação', 'Oficina'].map(x => `<button type="button" class="${x === 'Normal' ? 'on' : ''}">${x}</button>`).join('')}</div><input type="hidden" id="fs" value="Normal">
+    <label>Observação<input id="fo"></label>
     <button class="btn verde grande" id="fsalvar">REGISTRAR SAÍDA</button></div>
   <div class="box"><h2>📋 Movimento ${U.perfil === 'rh' && window._fd ? br(window._fd) : 'de hoje'}</h2>${U.perfil === 'rh' ? dataFiltro() : ''}<div class="tw"><table>
     <tr><th>Veículo</th><th>Motorista</th><th>Destino</th><th>Saída</th><th>KM sai.</th><th>Retorno</th><th>KM ret.</th><th>Status</th><th>Obs</th><th></th></tr>
@@ -109,6 +122,7 @@ async function telaFrota() {
   const sel = $('#fv'), km = $('#fkm');
   sel.onchange = () => { const v = veiculos.find(x => x.id == sel.value); km.value = v ? v.km : ''; };
   $('#fdq').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#fd').value = b.textContent; $('#fdq').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+  $('#fsq').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#fs').value = b.textContent; $('#fsq').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   $('#fcorrige').onclick = tentar(async () => { if (!sel.value) throw new Error('Escolha o veículo primeiro.'); await corrigirKm(sel.value, km.value); });
   $('#fsalvar').onclick = tentar(async () => {
     await api('POST', '/api/frota/saida', { veiculo_id: sel.value, km_saida: km.value, motorista: $('#fm').value, destino: $('#fd').value, status: $('#fs').value, obs: $('#fo').value, hora: $('#fh').value });
